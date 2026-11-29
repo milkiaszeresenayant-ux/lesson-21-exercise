@@ -325,8 +325,9 @@ if (mongoose) {
     published: { type: Boolean, default: true },
   }, { timestamps: true });
 
-  postSchema.pre("save", function () {
+  postSchema.pre("save", function (next) {
     if (typeof this.title === "string") this.title = this.title.trim();
+    next();
   });
   // This hook runs automatically before every save, no matter which route calls it,
   // so titles are trimmed consistently and surrounding-space mistakes are prevented.
