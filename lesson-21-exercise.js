@@ -328,6 +328,8 @@ if (mongoose) {
   postSchema.pre("save", function () {
     if (typeof this.title === "string") this.title = this.title.trim();
   });
+  // This hook runs automatically before every save, no matter which route calls it,
+  // so titles are trimmed consistently and surrounding-space mistakes are prevented.
 
   const RealPost = mongoose.models.Post || mongoose.model("Post", postSchema);
 
