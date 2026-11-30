@@ -6,12 +6,9 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "lesson-21": "node lesson-21-exercise.js",
-    "lesson-22": "node lesson-22-exercise.js"
+    "lesson-21": "node lesson-21-exercise.js"
   },
   "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.1"
   }
 }

@@ -1,4 +1,5 @@
 /node_modules/
+/lesson-22-exercise/
 .env
 .env.*
 !.env.example
