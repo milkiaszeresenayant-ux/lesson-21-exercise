@@ -88,8 +88,8 @@ console.log("  login(wrong password)   ->", loginNaive("amina@example.com", "x")
 //     3.
 //     4.
 //   (Hint for the fourth: what can an attacker learn by trying 1,000 emails?)
-//   1. Passwords are stored in plaintext in the database.
-//   2. There is no hashing/salting, so database disclosure exposes every password.
+//   1. The registration write path stores passwords in plaintext.
+//   2. The seed write path also stores a plaintext password.
 //   3. The registration response exposes the password to the browser.
 //   4. Different login errors reveal whether an email is registered, enabling
 //      account enumeration. Use one generic credential error instead.
@@ -382,6 +382,7 @@ function canEdit(post, user) {
 let findUserById = async (id) => {
   return hashedUsers.findOne({ _id: Number(id) }) || null;
 };
+let tokenUserId = 1;
 
 async function partB() {
   console.log("\n===== PART B — hash at the call site =====");
@@ -419,6 +420,7 @@ async function partC() {
 
   if (process.env.MONGODB_URI) {
     await careless.save();
+    tokenUserId = careless._id.toString();
   } else {
     await saveModel(careless);
   }
@@ -446,7 +448,7 @@ async function partC() {
 
 async function partD() {
   console.log("\n===== PART D — JWT and middleware =====");
-  const realToken = generateToken(hashedUsers.docs[0]._id);
+  const realToken = generateToken(tokenUserId);
   console.log("  token ->", realToken);
 
   const [header, payload, signature] = realToken.split(".");
