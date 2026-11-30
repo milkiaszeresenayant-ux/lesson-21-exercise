@@ -14,7 +14,7 @@
 // plaintext password.
 //
 // SETUP
-//   npm install mongoose bcryptjs jsonwebtoken
+//   npm install
 //   NO DATABASE NEEDED — everything here runs offline.
 //   (Set MONGODB_URI to additionally prove the hook on a real .save().)
 //
@@ -72,13 +72,15 @@ function loginNaive(email, password) {
   return { ok: true, user };
 }
 
-console.log("\n===== PART A — hand-rolled auth =====");
-const apiResponse = registerNaive({ username: "amina", email: "amina@example.com", password: "chelsea2024" });
-seedAdminNaive();
-console.log("  what the API sent back  ->", JSON.stringify(apiResponse));
-console.log("  what is in the database ->", JSON.stringify(rawUsers.docs));
-console.log("  login(wrong email)      ->", loginNaive("nobody@example.com", "x").error);
-console.log("  login(wrong password)   ->", loginNaive("amina@example.com", "x").error);
+async function partA() {
+  console.log("\n===== PART A — hand-rolled auth =====");
+  const apiResponse = registerNaive({ username: "amina", email: "amina@example.com", password: "chelsea2024" });
+  seedAdminNaive();
+  console.log("  what the API sent back  ->", JSON.stringify(apiResponse));
+  console.log("  what is in the database ->", JSON.stringify(rawUsers.docs));
+  console.log("  login(wrong email)      ->", loginNaive("nobody@example.com", "x").error);
+  console.log("  login(wrong password)   ->", loginNaive("amina@example.com", "x").error);
+}
 
 // TODO A1 (discuss, answer as comments):
 //   Name FOUR things wrong with Part A. Two are about storage, one is about the
@@ -124,7 +126,9 @@ async function loginHashed(email, password) {
 
   const passwordMatches = await bcrypt.compare(password, user.password);
   if (!passwordMatches) return { ok: false, error: "Invalid credentials" };
-  return { ok: true, user };
+  const safeUser = { ...user };
+  delete safeUser.password;
+  return { ok: true, user: safeUser };
 }
 
 // TODO B3 — now fix the OTHER write path.
@@ -167,6 +171,7 @@ async function seedAdminHashed() {
 
 let mongoose;
 let saveModel;
+let UserModel;
 try {
   mongoose = require("mongoose");
 } catch {
@@ -174,15 +179,13 @@ try {
 }
 
 if (mongoose) {
-  let User;
-
   // TODO C1 — write the User schema (Task 22.1):
   //   username: String, required, unique, trim, 3–30 chars
   //   email:    String, required, unique, lowercase, match /^\S+@\S+\.\S+$/
   //   password: String, required, minlength 6, AND `select: false`
-  //             (so it is left out of every query result unless you ask for it —
-  //              that closes Part A's "password in the API response" bug at the
-  //              schema level, once, for every route)
+  //             (so it is left out of query results unless you ask for it)
+  //   A toJSON transform below also removes it from serialized responses,
+  //   including newly created documents.
   //   role:     String, enum ['user','admin'], default 'user'
   //   + { timestamps: true }
   const userSchema = new mongoose.Schema(
@@ -216,6 +219,12 @@ if (mongoose) {
     },
     { timestamps: true }
   );
+  userSchema.set("toJSON", {
+    transform(doc, result) {
+      delete result.password;
+      return result;
+    },
+  });
 
   // TODO C2 — the hook. This is the whole lesson.
   //   Write it as a NAMED function so you can also call it directly below:
@@ -228,8 +237,12 @@ if (mongoose) {
   //   userSchema.pre("save", hashPassword);
   async function hashPassword(next) {
     if (!this.isModified("password")) return next();
-    this.password = await bcrypt.hash(this.password, 10);
-    next();
+    try {
+      this.password = await bcrypt.hash(this.password, 10);
+    } catch (error) {
+      return next(error);
+    }
+    return next();
   }
 
   userSchema.pre("save", hashPassword);
@@ -243,11 +256,13 @@ if (mongoose) {
   //     return bcrypt.compare(candidate, this.password);
   //   };
   //   Methods live on the document, so every route gets them for free.
+  //   Because password is select:false, login queries must opt in with
+  //   .select("+password") before calling comparePassword().
   userSchema.methods.comparePassword = function (candidate) {
     return bcrypt.compare(candidate, this.password);
   };
 
-  User = mongoose.models.User || mongoose.model("User", userSchema);
+  UserModel = mongoose.models.User || mongoose.model("User", userSchema);
 
   // TODO C4 — PROVE IT. Write the "forgetful teammate" write path — one that does
   //   NOT hash anything, just like the Part A seed script:
@@ -327,20 +342,32 @@ async function protect(req, res, next) {
     return res.status(401).json({ error: "Unauthorized" });
   }
 
+  let decoded;
   try {
     const token = authorization.slice("Bearer ".length);
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const user = await findUserById(decoded.id);
-
-    if (!user) {
-      return res.status(401).json({ error: "Unauthorized" });
-    }
-
-    req.user = user;
-    return next();
+    decoded = jwt.verify(token, JWT_SECRET);
   } catch {
     return res.status(401).json({ error: "Unauthorized" });
   }
+
+  const userId = decoded && typeof decoded === "object" ? decoded.id : undefined;
+  if ((typeof userId !== "string" && typeof userId !== "number") || userId === "") {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  let user;
+  try {
+    user = await findUserById(userId);
+  } catch (error) {
+    return next(error);
+  }
+
+  if (!user) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  req.user = user;
+  return next();
 }
 
 // TODO D4 — test it with a FAKE req/res (no Express, no server needed):
@@ -395,9 +422,22 @@ async function partB() {
 
   console.log("  registration response ->", JSON.stringify(registered));
   console.log("  hashed store          ->", JSON.stringify(hashedUsers.docs));
-  console.log("  wrong password        ->", await loginHashed("amina@example.com", "x"));
-  console.log("  unknown email         ->", await loginHashed("nobody@example.com", "x"));
-  console.log("  correct password      ->", await loginHashed("amina@example.com", "chelsea2024"));
+  const wrongPassword = await loginHashed("amina@example.com", "x");
+  const unknownEmail = await loginHashed("nobody@example.com", "x");
+  const correctPassword = await loginHashed("amina@example.com", "chelsea2024");
+  if (wrongPassword.error !== unknownEmail.error) {
+    throw new Error("Login errors reveal whether an email exists");
+  }
+  if (correctPassword.user.password !== undefined) {
+    throw new Error("Login response exposed the password hash");
+  }
+  if (hashedUsers.docs.some((user) => ["chelsea2024", "admin123"].includes(user.password))) {
+    throw new Error("Plaintext password found in hashed store");
+  }
+
+  console.log("  wrong password        ->", wrongPassword);
+  console.log("  unknown email         ->", unknownEmail);
+  console.log("  correct password      ->", correctPassword);
 }
 
 async function partC() {
@@ -412,7 +452,7 @@ async function partC() {
     findUserById = async (id) => mongoose.models.User.findById(id);
   }
 
-  const careless = new mongoose.models.User({
+  const careless = new UserModel({
     username: "brian",
     email: "b@example.com",
     password: "plaintext123",
@@ -426,6 +466,15 @@ async function partC() {
   }
 
   console.log("  careless.password after first save ->", careless.password);
+  if (!careless.password.startsWith("$2")) {
+    throw new Error("Save hook did not hash the password");
+  }
+  if (careless.toJSON().password !== undefined) {
+    throw new Error("Serialized user exposed the password hash");
+  }
+  if (!(await careless.comparePassword("plaintext123"))) {
+    throw new Error("Password comparison failed after hashing");
+  }
   const passwordAfterFirstSave = careless.password;
   careless.username = "brian-updated";
 
@@ -437,6 +486,9 @@ async function partC() {
 
   console.log("  hash unchanged after second save  ->",
     passwordAfterFirstSave === careless.password);
+  if (passwordAfterFirstSave !== careless.password) {
+    throw new Error("Save hook re-hashed an unchanged password");
+  }
 
   findUserById = async (id) => {
     if (process.env.MONGODB_URI) {
@@ -480,6 +532,7 @@ async function partD() {
 
   let nextCalled = false;
   await protect({ headers: {} }, fakeRes, () => {});
+  if (fakeRes.statusCode !== 401) throw new Error("Missing-header check failed");
   console.log("  no header ->", fakeRes.statusCode);
 
   fakeRes.statusCode = null;
@@ -489,24 +542,48 @@ async function partD() {
     fakeRes,
     () => {}
   );
+  if (fakeRes.statusCode !== 401) throw new Error("Invalid-token check failed");
   console.log("  garbage token ->", fakeRes.statusCode);
 
   fakeRes.statusCode = null;
   fakeRes.body = null;
+  const validReq = { headers: { authorization: `Bearer ${realToken}` } };
   await protect(
-    { headers: { authorization: `Bearer ${realToken}` } },
+    validReq,
     fakeRes,
     () => {
       nextCalled = true;
     }
   );
-  console.log("  valid token -> next called:", nextCalled);
+  if (!nextCalled || !validReq.user) throw new Error("Valid-token check failed");
+  console.log("  valid token -> next called:", nextCalled, "| user set:", Boolean(validReq.user));
+
+  const originalFindUserById = findUserById;
+  let lookupError;
+  try {
+    findUserById = async () => {
+      throw new Error("Database unavailable");
+    };
+    await protect(validReq, fakeRes, (error) => {
+      lookupError = error;
+    });
+  } finally {
+    findUserById = originalFindUserById;
+  }
+  if (!lookupError || lookupError.message !== "Database unavailable") {
+    throw new Error("Database lookup error was not forwarded");
+  }
+  console.log("  database lookup error -> forwarded to error handler");
 }
 
 async function main() {
+  await partA();
   await partB();
   await partC();
   await partD();
 }
 
-main();
+main().catch((error) => {
+  console.error("Exercise failed:", error);
+  process.exitCode = 1;
+});
